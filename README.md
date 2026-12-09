@@ -138,17 +138,16 @@ e falhas em `meta.task_events`.
 ## 3. Atendimento aos requisitos mínimos
 
 O enunciado estabelece seis requisitos mínimos. A tabela a seguir indica, para cada requisito, a
-forma de atendimento, a localização no código e o procedimento de verificação com o ambiente em
-execução.
+forma de atendimento e a sua localização no código.
 
-| Requisito | Forma de atendimento | Localização | Verificação |
-|---|---|---|---|
-| Agendamento ou trigger | Agendamento cron diário `0 21 * * *`, com fuso horário explícito (America/Sao_Paulo) e `catchup=False`. A DAG também admite disparo manual (Trigger DAG), com parâmetros para reprocessamento de uma data específica. | [`dags/imdb_medallion.py`](dags/imdb_medallion.py) (`@dag(schedule=...)`) | Interface do Airflow, DAG `imdb_medallion`, aba Details: campo Schedule igual a `0 21 * * *` e horário da próxima execução. |
-| Resiliência | Novas tentativas com backoff exponencial em todas as tasks (3 tentativas: 1, 2 e 4 minutos); 5 tentativas nas tasks de download; `execution_timeout`; callbacks `on_retry`, `on_failure`, `on_success` e `sla_miss`; portão de qualidade que impede a propagação de dados inconsistentes para a camada Gold. | `default_args` em [`dags/imdb_medallion.py`](dags/imdb_medallion.py), [`dags/imdb/callbacks.py`](dags/imdb/callbacks.py) e [`dags/imdb/quality.py`](dags/imdb/quality.py) | Passo 8 da seção 5.2 (simulação de falha) e consulta `SELECT * FROM meta.task_events;`. |
-| Idempotência | Bronze: partição diária com verificação de checksum, sem repetição de download. Silver: upsert e substituição de partição. Gold: exclusão seguida de inserção por `snapshot_date`. Cada task é executada em uma única transação, e uma data já processada não é processada novamente. | [`dags/imdb/bronze.py`](dags/imdb/bronze.py), [`dags/imdb/silver.py`](dags/imdb/silver.py) e [`dags/imdb/sql/gold/`](dags/imdb/sql/gold/) | Passo 7 da seção 5.2: reprocessamento da mesma data e comparação das contagens, que permanecem idênticas. |
-| Modularidade | A DAG é responsável apenas pela orquestração; cada camada corresponde a um módulo Python; cada modelo Gold corresponde a um arquivo SQL; as transformações são funções puras cobertas por testes. As tasks são agrupadas em TaskGroups (bronze, silver e gold) e geradas por *dynamic task mapping*. | [`dags/imdb/`](dags/imdb/) e [`tests/`](tests/) | Aba Graph: três grupos e tasks identificadas com `[4]`. Testes: comando da seção 5.6. |
-| Persistência | Bronze: arquivos `.tsv.gz` originais em `data/bronze/`. Silver, Gold e auditoria: Postgres (container `imdb-dw`) com volume Docker. | [`dags/imdb/sql/schema.sql`](dags/imdb/sql/schema.sql) e [`docker-compose.yml`](docker-compose.yml) | Passo 6 da seção 5.2 (consultas SQL) e diretório `data/bronze/imdb/`. |
-| Observabilidade | Interface do Airflow (Grid, Graph, Gantt, logs e XComs com estatísticas de cada carga) e schema `meta` no banco de dados, que registra os arquivos obtidos, os resultados das verificações de qualidade, as execuções e os eventos de falha. | [`dags/imdb/callbacks.py`](dags/imdb/callbacks.py) e [`dags/imdb/quality.py`](dags/imdb/quality.py) | Abas Grid, Gantt e Logs; consultas `SELECT * FROM meta.pipeline_runs;` e `SELECT * FROM meta.quality_checks;`. |
+| Requisito | Forma de atendimento | Localização |
+|---|---|---|
+| Agendamento ou trigger | Agendamento cron diário `0 21 * * *`, com fuso horário explícito (America/Sao_Paulo) e `catchup=False`. A DAG também admite disparo manual (Trigger DAG), com parâmetros para reprocessamento de uma data específica. | [`dags/imdb_medallion.py`](dags/imdb_medallion.py) (`@dag(schedule=...)`) |
+| Resiliência | Novas tentativas com backoff exponencial em todas as tasks (3 tentativas: 1, 2 e 4 minutos); 5 tentativas nas tasks de download; `execution_timeout`; callbacks `on_retry`, `on_failure`, `on_success` e `sla_miss`; portão de qualidade que impede a propagação de dados inconsistentes para a camada Gold. | `default_args` em [`dags/imdb_medallion.py`](dags/imdb_medallion.py), [`dags/imdb/callbacks.py`](dags/imdb/callbacks.py) e [`dags/imdb/quality.py`](dags/imdb/quality.py) |
+| Idempotência | Bronze: partição diária com verificação de checksum, sem repetição de download. Silver: upsert e substituição de partição. Gold: exclusão seguida de inserção por `snapshot_date`. Cada task é executada em uma única transação, e uma data já processada não é processada novamente. | [`dags/imdb/bronze.py`](dags/imdb/bronze.py), [`dags/imdb/silver.py`](dags/imdb/silver.py) e [`dags/imdb/sql/gold/`](dags/imdb/sql/gold/) |
+| Modularidade | A DAG é responsável apenas pela orquestração; cada camada corresponde a um módulo Python; cada modelo Gold corresponde a um arquivo SQL; as transformações são funções puras cobertas por testes. As tasks são agrupadas em TaskGroups (bronze, silver e gold) e geradas por *dynamic task mapping*. | [`dags/imdb/`](dags/imdb/) e [`tests/`](tests/) |
+| Persistência | Bronze: arquivos `.tsv.gz` originais em `data/bronze/`. Silver, Gold e auditoria: Postgres (container `imdb-dw`) com volume Docker. | [`dags/imdb/sql/schema.sql`](dags/imdb/sql/schema.sql) e [`docker-compose.yml`](docker-compose.yml) |
+| Observabilidade | Interface do Airflow (Grid, Graph, Gantt, logs e XComs com estatísticas de cada carga) e schema `meta` no banco de dados, que registra os arquivos obtidos, os resultados das verificações de qualidade, as execuções e os eventos de falha. | [`dags/imdb/callbacks.py`](dags/imdb/callbacks.py) e [`dags/imdb/quality.py`](dags/imdb/quality.py) |
 
 Os requisitos de entrega também são atendidos: o projeto é inteiramente conteinerizado, sendo
 inicializado por `docker compose up -d` sem dependências além do Docker, e a documentação
@@ -183,7 +182,7 @@ Airflow se destaca.
 | Memória | Aproximadamente 4 GB disponíveis para os containers (Docker Desktop, Settings, Resources). |
 | Disco | Aproximadamente 6 GB: cada dia da camada Bronze ocupa cerca de 640 MB, e são mantidos os sete mais recentes (configurável). |
 | Conexão com a internet | Necessária para obter as imagens Docker (na primeira execução) e os arquivos do IMDb (cerca de 640 MB por dia). |
-| Portas disponíveis | 8080 (Airflow) e 5434 (Postgres do Data Warehouse). A porta do Data Warehouse pode ser alterada no arquivo `.env` (seção 5.7). |
+| Portas disponíveis | 8080 (Airflow) e 5434 (Postgres do Data Warehouse). A porta do Data Warehouse pode ser alterada pela variável `DW_PORT` em um arquivo `.env` (modelo em `.env.example`). |
 
 ### 5.2 Procedimento
 
@@ -246,104 +245,13 @@ Postgres.
 Ao término, todas as tasks são exibidas em verde. A partir de então, o pipeline é executado
 automaticamente todos os dias às 21h (horário de Brasília), desde que o Docker esteja em execução.
 
-Passo 6. Consulta aos resultados
-
-Via terminal, sem instalações adicionais:
-
-```bash
-docker exec -it imdb-dw psql -U imdb -d imdb
-```
-
-Alternativamente, por meio de cliente gráfico (DBeaver, pgAdmin ou similar): host `localhost`,
-porta `5434`, banco `imdb`, usuário `imdb` e senha `imdb`.
-
-> A porta 5434 corresponde ao Postgres e não a uma aplicação web; portanto, não é acessível pelo navegador.
-
-```sql
--- Dez filmes de ficção científica mais bem avaliados (nota ponderada)
-SELECT rank, title, start_year, average_rating, num_votes, weighted_rating
-FROM gold.v_top_movies_by_genre WHERE genre = 'Sci-Fi' AND rank <= 10;
-
--- Datas de referência já capturadas
-SELECT snapshot_date, count(*) AS filmes, sum(num_votes) AS votos
-FROM silver.ratings_history GROUP BY 1 ORDER BY 1;
-
--- Filmes em ascensão (requer ao menos duas datas capturadas)
-SELECT rank, title, votes_delta, votes_growth_pct, previous_snapshot
-FROM gold.v_trending_movies LIMIT 10;
-
--- Diretores com maior consistência
-SELECT rank, director, n_movies, avg_rating, best_title FROM gold.v_director_ranking LIMIT 10;
-
--- Evolução do gênero Drama por década
-SELECT decade, n_movies, avg_rating, median_runtime_min
-FROM gold.v_genre_decade_stats WHERE genre = 'Drama' ORDER BY decade;
-
--- Monitoramento do pipeline
-SELECT * FROM meta.pipeline_runs ORDER BY start_date DESC;
-SELECT * FROM meta.quality_checks ORDER BY snapshot_date DESC, check_name;
-SELECT * FROM meta.bronze_files ORDER BY snapshot_date DESC;
-```
-
-Para encerrar o `psql`, utilizar o comando `\q`.
-
-Passo 7. Demonstração da idempotência
-
-1. Registrar as contagens atuais:
-   ```bash
-   docker exec imdb-dw psql -U imdb -d imdb -c "SELECT (SELECT count(*) FROM silver.movies) filmes, (SELECT count(*) FROM silver.ratings_history) notas, (SELECT count(*) FROM gold.top_movies_by_genre) gold_top"
-   ```
-2. No Airflow, selecionar Trigger DAG w/ config e informar:
-   ```json
-   {"forcar_reprocessamento": true}
-   ```
-   O parâmetro determina o reprocessamento integral da data de referência atual, ainda que já
-   processada. Os downloads não são repetidos, pois a partição Bronze correspondente já existe
-   com checksum válido, conforme registrado no log de `bronze.ingerir`.
-3. Executar novamente o comando do item 1. As contagens permanecem idênticas, o que confirma a
-   ausência de duplicidade.
-
-Na ausência desse parâmetro, um disparo manual em uma data já processada é ignorado em poucos
-segundos (tasks em rosa), uma vez que o pipeline identifica que o IMDb ainda não publicou dados
-novos.
-
-Passo 8. Demonstração da resiliência (opcional)
-
-Interromper o banco do Data Warehouse durante uma execução, de modo a observar o mecanismo de
-novas tentativas:
-
-```bash
-docker stop imdb-dw     # durante uma execução (por exemplo, com a task silver.filmes em andamento)
-# aguardar a falha da task e a sua exibição em amarelo (up_for_retry) na aba Grid
-docker start imdb-dw
-```
-
-A task é reexecutada automaticamente na tentativa seguinte (backoff de 1, 2 e 4 minutos), e a
-execução é concluída com sucesso. Como cada carga é executada em uma transação, a tentativa
-malsucedida não deixa dados parciais. As tentativas são exibidas no log da task, em abas
-distintas. O banco de metadados do Airflow é executado em outro container, razão pela qual o
-orquestrador permanece operante enquanto o Data Warehouse está indisponível.
-
-### 5.3 Reprocessamento de uma data armazenada na camada Bronze
-
-Selecionar Trigger DAG w/ config e informar:
-
-```json
-{"snapshot_date": "2026-12-08"}
-```
-
-As camadas Silver e Gold da data informada são reconstruídas a partir dos arquivos armazenados,
-procedimento útil após a alteração de uma regra da camada Gold. Caso a partição Bronze dessa data
-não exista mais, a execução é encerrada com falha e mensagem explicativa, uma vez que o IMDb
-disponibiliza apenas a publicação mais recente.
-
-### 5.4 Operação diária
+### 5.3 Operação diária
 
 - O pipeline é executado todos os dias às 21h. Para tanto, o computador deve estar ligado e o Docker Desktop em execução; os containers são reiniciados automaticamente quando o Docker é iniciado. Não é necessário manter navegador ou terminal abertos.
 - Caso o computador esteja desligado às 21h, a execução ocorre assim que o Docker for iniciado.
 - Recomenda-se habilitar, no Docker Desktop, a opção Settings, General, Start Docker Desktop when you sign in.
 
-### 5.5 Encerramento e limpeza
+### 5.4 Encerramento e limpeza
 
 | Comando | Efeito |
 |---|---|
@@ -351,35 +259,14 @@ disponibiliza apenas a publicação mais recente.
 | `docker compose down` | Remove os containers, preservando os bancos de dados (volumes) e a camada Bronze |
 | `docker compose down -v` | Remove também os bancos de dados: histórico do Airflow, camadas Silver e Gold e as datas acumuladas. A camada Bronze, em `./data`, é preservada |
 
-### 5.6 Execução dos testes
-
-```bash
-docker compose run --rm --no-deps airflow-scheduler bash -c "pip install -q pytest && python -m pytest -q /opt/airflow/tests"
-```
-
-Resultado esperado: `6 passed`.
-
-### 5.7 Configuração opcional
-
-Copiar `.env.example` para `.env` e ajustar as variáveis desejadas:
-
-| Variável | Valor padrão | Finalidade |
-|---|---|---|
-| `DW_PORT` | `5434` | Porta do Postgres do Data Warehouse na máquina local |
-| `DW_USER` / `DW_PASSWORD` / `DW_DB` | `imdb` | Credenciais do Data Warehouse |
-| `IMDB_BRONZE_RETENTION` | `7` | Quantidade de dias de arquivos brutos mantidos |
-| `IMDB_DAG_PAUSED` | `false` | Quando `true`, a DAG é criada pausada, para execução exclusivamente manual |
-
-Em seguida, executar `docker compose up -d`.
-
-### 5.8 Solução de problemas
+### 5.5 Solução de problemas
 
 | Sintoma | Causa e solução |
 |---|---|
-| Mensagem `port is already allocated` na inicialização | Outra aplicação utiliza a porta 8080 ou 5434. Encerrar a aplicação ou alterar `DW_PORT` no arquivo `.env`. |
+| Mensagem `port is already allocated` na inicialização | Outra aplicação utiliza a porta 8080 ou 5434. Encerrar a aplicação ou definir outra porta na variável `DW_PORT` de um arquivo `.env`. |
 | `imdb-airflow-init` com status `Exited (1)` | Consultar o motivo com `docker compose logs airflow-init`. Geralmente, o banco de dados ainda não estava disponível; executar `docker compose up -d` novamente. |
 | A DAG não é exibida na interface | Aguardar cerca de 30 segundos e recarregar a página. Persistindo o problema, executar `docker exec imdb-airflow-scheduler airflow dags list-import-errors`. |
-| Execução com todas as tasks em rosa (skipped) | Não se trata de erro: a publicação mais recente do IMDb já foi processada. Para forçar o reprocessamento, seguir o Passo 7. |
+| Execução com todas as tasks em rosa (skipped) | Não se trata de erro: a publicação mais recente do IMDb já foi processada. Para forçar o reprocessamento, disparar a DAG por Trigger DAG w/ config com o parâmetro `{"forcar_reprocessamento": true}`. |
 | Task `bronze.ingerir` com falha | Falha de rede no download do IMDb após cinco tentativas. Verificar a conexão e utilizar a opção Clear na task. |
 | Containers reiniciando ou lentidão | Memória insuficiente. Aumentar a memória do Docker Desktop (Settings, Resources) para no mínimo 4 GB. |
 | Linux: erro de permissão em `logs/` ou `data/` | Executar `sudo chown -R 50000:0 logs data` e reinicializar o ambiente. |
@@ -399,8 +286,8 @@ Cada camada adota a estratégia adequada à natureza de seus dados:
 | Gold | Exclusão e reinserção por `snapshot_date`, em uma única transação | Contrato uniforme para todos os modelos. Em razão do MVCC do Postgres, consultas realizadas durante a carga continuam a visualizar a versão anterior completa. |
 
 Todas as cargas das camadas Silver e Gold são executadas em uma única transação: em caso de
-interrupção, a transação é revertida e a nova tentativa parte de um estado consistente. O Passo 7
-da seção 5.2 demonstra que o reprocessamento de uma mesma data mantém as contagens inalteradas.
+interrupção, a transação é revertida e a nova tentativa parte de um estado consistente. O
+reprocessamento de uma mesma data mantém as contagens de todas as tabelas inalteradas.
 
 ### 6.2 Resiliência
 
@@ -487,13 +374,6 @@ callbacks. A inclusão de um novo modelo na camada Gold requer a criação do ar
 - Interface do Airflow: Grid (estado de cada execução), Graph (TaskGroups por camada), Gantt (distribuição do tempo), logs de cada task e XComs com as estatísticas de cada carga (linhas lidas, registros novos e alterados).
 - Log e XCom da task `publicar_resumo`: resumo em Markdown da data de referência, composto pela quantidade de linhas por tabela Gold, pelos cinco filmes mais bem classificados e pelos filmes em ascensão.
 - Schema `meta`: `bronze_files` (arquivos obtidos, checksum e ETag), `quality_checks` (resultado de cada verificação por data), `pipeline_runs` (duração e estado das execuções) e `task_events` (novas tentativas, falhas e violações de SLA).
-
-### 6.9 Limitações e trabalhos futuros
-
-- O cálculo de tendências depende de histórico: a tabela `trending_movies` permanece vazia até que existam duas datas de referência distintas, uma vez que o IMDb não disponibiliza dados históricos. Com o Docker em execução, cada publicação é capturada automaticamente.
-- Filmes removidos do IMDb não são excluídos da camada Silver; a coluna `last_seen` indica a última ocorrência. Optou-se pela preservação do histórico.
-- A camada Bronze é armazenada em disco local; em ambiente produtivo, seria armazenada em object storage (S3 ou MinIO), mantendo o particionamento `dt=`.
-- Trabalhos futuros: painéis em Metabase ou Superset sobre as views `gold.v_*`, notificações via Slack a partir dos callbacks e adoção do CeleryExecutor em caso de aumento do número de fontes.
 
 ## 7. Fonte e licença dos dados
 
