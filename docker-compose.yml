@@ -1,0 +1,142 @@
+# =============================================================================
+# IMDb Medallion — Airflow (LocalExecutor) + Postgres (metadados) + Postgres (DW)
+# Subir tudo:   docker compose up -d
+# UI Airflow:   http://localhost:8080  (admin / admin)
+# DW (DBeaver): localhost:5434  db=imdb  user=imdb  senha=imdb
+# =============================================================================
+
+x-airflow-common: &airflow-common
+  image: apache/airflow:2.10.5-python3.11
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres-meta/airflow
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-46BKJoQYlPPOexq0OhDZnIlNepKFf87WFwLt0nfd7cA=}
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:-imdb-medallion-secret}
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: ${IMDB_DAG_PAUSED:-false}
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: America/Sao_Paulo
+    AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: America/Sao_Paulo
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    # Connection do Data Warehouse definida por variável de ambiente:
+    # nenhuma credencial fica no código das DAGs (conn_id = "imdb_dw").
+    AIRFLOW_CONN_IMDB_DW: postgresql://${DW_USER:-imdb}:${DW_PASSWORD:-imdb}@postgres-dw:5432/${DW_DB:-imdb}
+    # Parâmetros do pipeline (podem ser alterados sem mexer no código)
+    IMDB_BRONZE_DIR: /opt/airflow/data/bronze
+    IMDB_BRONZE_RETENTION: ${IMDB_BRONZE_RETENTION:-3}
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./logs:/opt/airflow/logs
+    - ./data:/opt/airflow/data
+    - ./tests:/opt/airflow/tests
+  depends_on: &airflow-common-depends-on
+    postgres-meta:
+      condition: service_healthy
+    postgres-dw:
+      condition: service_healthy
+  networks:
+    - imdb-net
+
+services:
+  # Banco de metadados do Airflow (estado de DAG runs, tasks, XComs)
+  postgres-meta:
+    image: postgres:16
+    container_name: imdb-airflow-meta
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-meta-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - imdb-net
+
+  # Data Warehouse: camadas Silver e Gold + schema meta (auditoria)
+  postgres-dw:
+    image: postgres:16
+    container_name: imdb-dw
+    environment:
+      POSTGRES_USER: ${DW_USER:-imdb}
+      POSTGRES_PASSWORD: ${DW_PASSWORD:-imdb}
+      POSTGRES_DB: ${DW_DB:-imdb}
+    command: ["postgres", "-c", "shared_buffers=512MB", "-c", "work_mem=64MB", "-c", "maintenance_work_mem=256MB"]
+    volumes:
+      - postgres-dw-data:/var/lib/postgresql/data
+    ports:
+      - "${DW_PORT:-5434}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${DW_USER:-imdb}"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - imdb-net
+
+  # Inicialização: migra o banco, cria o usuário e o pool (roda uma vez e sai)
+  airflow-init:
+    <<: *airflow-common
+    container_name: imdb-airflow-init
+    entrypoint: /bin/bash
+    user: "0:0"
+    command:
+      - -c
+      - |
+        set -e
+        mkdir -p /opt/airflow/logs /opt/airflow/data/bronze
+        chown -R 50000:0 /opt/airflow/logs /opt/airflow/data
+        airflow db migrate
+        airflow users create --username admin --password admin \
+          --firstname Admin --lastname IMDb --role Admin --email admin@imdb.local || true
+        airflow pools set dw_pool 2 "Limita cargas pesadas simultaneas no Data Warehouse"
+        # Os comandos acima rodam como root e podem criar arquivos de log:
+        # devolve tudo para o usuário do Airflow (UID 50000) no final.
+        chown -R 50000:0 /opt/airflow/logs /opt/airflow/data
+        echo "=== Airflow inicializado. Acesse http://localhost:8080 (admin/admin) ==="
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: imdb-airflow-scheduler
+    command: scheduler
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: imdb-airflow-webserver
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-meta-data:
+  postgres-dw-data:
+
+networks:
+  imdb-net:
+    driver: bridge
