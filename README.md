@@ -259,18 +259,6 @@ automaticamente todos os dias às 21h (horário de Brasília), desde que o Docke
 | `docker compose down` | Remove os containers, preservando os bancos de dados (volumes) e a camada Bronze |
 | `docker compose down -v` | Remove também os bancos de dados: histórico do Airflow, camadas Silver e Gold e as datas acumuladas. A camada Bronze, em `./data`, é preservada |
 
-### 5.5 Solução de problemas
-
-| Sintoma | Causa e solução |
-|---|---|
-| Mensagem `port is already allocated` na inicialização | Outra aplicação utiliza a porta 8080 ou 5434. Encerrar a aplicação ou definir outra porta na variável `DW_PORT` de um arquivo `.env`. |
-| `imdb-airflow-init` com status `Exited (1)` | Consultar o motivo com `docker compose logs airflow-init`. Geralmente, o banco de dados ainda não estava disponível; executar `docker compose up -d` novamente. |
-| A DAG não é exibida na interface | Aguardar cerca de 30 segundos e recarregar a página. Persistindo o problema, executar `docker exec imdb-airflow-scheduler airflow dags list-import-errors`. |
-| Execução com todas as tasks em rosa (skipped) | Não se trata de erro: a publicação mais recente do IMDb já foi processada. Para forçar o reprocessamento, disparar a DAG por Trigger DAG w/ config com o parâmetro `{"forcar_reprocessamento": true}`. |
-| Task `bronze.ingerir` com falha | Falha de rede no download do IMDb após cinco tentativas. Verificar a conexão e utilizar a opção Clear na task. |
-| Containers reiniciando ou lentidão | Memória insuficiente. Aumentar a memória do Docker Desktop (Settings, Resources) para no mínimo 4 GB. |
-| Linux: erro de permissão em `logs/` ou `data/` | Executar `sudo chown -R 50000:0 logs data` e reinicializar o ambiente. |
-
 ## 6. Decisões técnicas
 
 ### 6.1 Idempotência
