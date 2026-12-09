@@ -22,7 +22,7 @@ x-airflow-common: &airflow-common
     AIRFLOW_CONN_IMDB_DW: postgresql://${DW_USER:-imdb}:${DW_PASSWORD:-imdb}@postgres-dw:5432/${DW_DB:-imdb}
     # Parâmetros do pipeline (podem ser alterados sem mexer no código)
     IMDB_BRONZE_DIR: /opt/airflow/data/bronze
-    IMDB_BRONZE_RETENTION: ${IMDB_BRONZE_RETENTION:-3}
+    IMDB_BRONZE_RETENTION: ${IMDB_BRONZE_RETENTION:-7}
   volumes:
     - ./dags:/opt/airflow/dags
     - ./logs:/opt/airflow/logs

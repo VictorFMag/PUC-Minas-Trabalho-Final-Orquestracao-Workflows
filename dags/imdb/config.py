@@ -23,7 +23,7 @@ SNAPSHOT_REFERENCE_DATASET = "title.ratings"
 
 # --- Armazenamento -----------------------------------------------------------
 BRONZE_DIR = Path(os.getenv("IMDB_BRONZE_DIR", "/opt/airflow/data/bronze"))
-BRONZE_RETENTION = int(os.getenv("IMDB_BRONZE_RETENTION", "3"))  # partições mantidas
+BRONZE_RETENTION = int(os.getenv("IMDB_BRONZE_RETENTION", "7"))  # dias mantidos (~640 MB cada)
 DW_CONN_ID = "imdb_dw"
 
 # --- Orquestração ------------------------------------------------------------

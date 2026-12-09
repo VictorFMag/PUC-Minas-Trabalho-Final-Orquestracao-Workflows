@@ -65,11 +65,61 @@ preparar_schema → definir_snapshot   (dia novo no IMDb? senão: execução pul
   → publicar_resumo
 ```
 
+### O que cada task faz
+
+**Preparação (antes das camadas)**
+
+| Task | O que faz |
+|---|---|
+| `preparar_schema` | Executa o DDL de [`schema.sql`](dags/imdb/sql/schema.sql) no DW. Tudo é `CREATE ... IF NOT EXISTS`: no primeiro uso cria schemas, tabelas e views; nas execuções seguintes não altera nada. |
+| `definir_snapshot` | Decide **qual dia** a execução processa. Faz um `HEAD` no IMDb (sem baixar) e lê o `Last-Modified`: essa data de publicação vira o `snapshot_date`, repassado a todas as tasks via XCom. Se a Gold desse dia já existe, lança `AirflowSkipException` e **a execução inteira é pulada** (tasks em rosa), em vez de reprocessar dados repetidos. Também trata os parâmetros de reprocessamento (`snapshot_date`, `forcar_reprocessamento`). |
+
+**🥉 Bronze: ingestão do dado bruto**
+
+| Task | O que faz |
+|---|---|
+| `ingerir [4]` | Uma instância por arquivo do IMDb (`title.basics`, `title.ratings`, `title.crew`, `name.basics`), criadas por *dynamic task mapping* e executadas em **paralelo**. Baixa em streaming para um arquivo `.part`, confere tamanho e data de publicação, renomeia de forma atômica para `data/bronze/imdb/<dataset>/dt=<snapshot_date>/` e grava o `_manifest.json` (sha256, ETag, Last-Modified). Se a partição já existe com checksum válido, o download é pulado. Registra cada arquivo em `meta.bronze_files`. |
+| `aplicar_retencao` | Remove as partições mais antigas, mantendo as N mais recentes de cada arquivo (padrão 7, `IMDB_BRONZE_RETENTION`). Cada dia ocupa ~640 MB. |
+
+**🥈 Silver: limpeza, tipagem e carga no DW**
+
+Todas usam o pool `dw_pool` e rodam numa única transação cada: leem a Bronze em blocos de 500 mil
+linhas, carregam numa tabela temporária via `COPY` e então gravam na tabela final.
+
+| Task | O que faz |
+|---|---|
+| `filmes` | Lê `title.basics` (~12 milhões de títulos), **mantém só filmes** (~760 mil), converte `\N` em nulo, tipa ano e duração (valores impossíveis viram nulo) e deduplica. Faz **upsert** em `silver.movies`: preserva `first_seen`, atualiza `last_seen` e só muda `updated_at` quando algum campo mudou de fato. Recria `silver.movie_genres` (um registro por filme × gênero). Roda primeiro e tem prioridade maior, porque as demais dependem da lista de filmes. |
+| `notas` | Lê `title.ratings`, descarta notas fora de 1–10 ou sem votos e grava em `silver.ratings_history` a nota e os votos **de cada filme naquele dia**, substituindo apenas a partição do `snapshot_date`. É esse histórico diário que permite calcular o "Em alta". Roda **em paralelo** com `diretores`. |
+| `diretores` | Lê `title.crew`, separa a lista de diretores de cada título (`nm1,nm2` → uma linha por diretor), mantém só os filmes da Silver e recria `silver.movie_directors`. |
+| `pessoas` | Lê `name.basics` (~14 milhões de pessoas) e mantém **só quem dirigiu algum filme** (~290 mil), com upsert em `silver.people`. Depende de `diretores`, porque precisa saber quem procurar. |
+
+**Portão de qualidade**
+
+| Task | O que faz |
+|---|---|
+| `portao_de_qualidade` | Executa os checks declarados em [`quality.py`](dags/imdb/quality.py) (tabela na seção 6) e grava cada resultado em `meta.quality_checks`. Checks `error` reprovados interrompem o pipeline com `AirflowFailException`, **sem retry** (dado ruim não se corrige tentando de novo), e a Gold não é atualizada; checks `warn` apenas registram. |
+
+**🥇 Gold: métricas para consumo**
+
+| Task | O que faz |
+|---|---|
+| `construir_modelo [4]` | Uma instância por modelo, cada uma executando um arquivo de [`sql/gold/`](dags/imdb/sql/gold/): `top_movies_by_genre`, `genre_decade_stats`, `trending_movies` e `director_ranking` (descritos acima). Cada modelo apaga e reinsere a partição do `snapshot_date` numa transação. Pelo `dw_pool`, rodam **no máximo 2 ao mesmo tempo**. |
+
+**Encerramento**
+
+| Task | O que faz |
+|---|---|
+| `publicar_resumo` | Registra o snapshot da execução em `meta.pipeline_runs` e escreve no log um resumo em Markdown: linhas por tabela Gold, top 5 de Drama e os filmes em alta. Tem SLA de 2h: se o pipeline passar disso, o `sla_miss_callback` registra o atraso. |
+
+Em todas as tasks valem os `default_args` da DAG: **3 retries com backoff exponencial**
+(1 → 2 → 4 min), `execution_timeout` de 45 min e callbacks que registram retries e falhas em
+`meta.task_events`.
+
 ### As camadas
 
 | Camada | Armazenamento | Conteúdo | Estratégia de escrita |
 |---|---|---|---|
-| **🥉 Bronze** | Arquivos em `data/bronze/imdb/<dataset>/dt=AAAA-MM-DD/` | Os 4 `.tsv.gz` **exatamente como vieram** da fonte + `_manifest.json` (sha256, tamanho, ETag, Last-Modified) | Imutável. Download em streaming para `.part` e `rename` atômico. Se a partição do dia já existe e o checksum confere, **pula o download**. Retenção das últimas N partições. |
+| **🥉 Bronze** | Arquivos em `data/bronze/imdb/<dataset>/dt=AAAA-MM-DD/` | Os 4 `.tsv.gz` **exatamente como vieram** da fonte + `_manifest.json` (sha256, tamanho, ETag, Last-Modified) | Imutável. Download em streaming para `.part` e `rename` atômico. Se a partição do dia já existe e o checksum confere, **pula o download**. Retenção dos últimos 7 dias (configurável). |
 | **🥈 Silver** | Postgres, schema `silver` | `movies`, `movie_genres`, `movie_directors`, `people`, **`ratings_history`** | Só filmes; tipagem, `\N`→NULL, valores impossíveis→NULL, deduplicação. Upsert/substituição por tabela (ver seção 6). |
 | **🥇 Gold** | Postgres, schema `gold` | `top_movies_by_genre`, `genre_decade_stats`, `trending_movies`, `director_ranking` (+ views `gold.v_*` sempre no último snapshot) | Cada modelo é um arquivo SQL; `DELETE` da partição `snapshot_date` + `INSERT` numa transação. |
 | **meta** | Postgres, schema `meta` | `bronze_files`, `quality_checks`, `pipeline_runs`, `task_events` | Auditoria e observabilidade do próprio pipeline. |
@@ -125,7 +175,7 @@ visualização de dependências entre camadas (**TaskGroups** no Graph) — pont
 |---|---|
 | **Docker Desktop** (Windows/macOS) ou Docker Engine + Compose v2 (Linux) | Nada mais precisa ser instalado: Airflow, Postgres e Python rodam em containers. |
 | **Memória** | ~4 GB livres para os containers (Docker Desktop → *Settings → Resources*). |
-| **Disco** | ~3 GB: cada snapshot da Bronze ocupa ~640 MB e são mantidos os 3 mais recentes. |
+| **Disco** | ~6 GB: cada dia da Bronze ocupa ~640 MB e são mantidos os 7 mais recentes (configurável). |
 | **Internet** | Para baixar as imagens Docker (1ª vez) e os arquivos do IMDb (~640 MB por dia). |
 | **Portas livres** | **8080** (Airflow) e **5434** (Postgres do DW). A porta do DW pode ser trocada no `.env` (seção 5.7). |
 
@@ -303,7 +353,7 @@ Copie `.env.example` para `.env` e ajuste:
 |---|---|---|
 | `DW_PORT` | `5434` | Porta do Postgres do DW no seu computador |
 | `DW_USER` / `DW_PASSWORD` / `DW_DB` | `imdb` | Credenciais do DW |
-| `IMDB_BRONZE_RETENTION` | `3` | Quantos dias de arquivos brutos manter |
+| `IMDB_BRONZE_RETENTION` | `7` | Quantos dias de arquivos brutos manter |
 | `IMDB_DAG_PAUSED` | `false` | `true` faz a DAG subir pausada (para disparar só manualmente) |
 
 Depois: `docker compose up -d`.
