@@ -70,7 +70,7 @@ preparar_schema → definir_snapshot   (dia novo no IMDb? senão: execução pul
 | Camada | Armazenamento | Conteúdo | Estratégia de escrita |
 |---|---|---|---|
 | **🥉 Bronze** | Arquivos em `data/bronze/imdb/<dataset>/dt=AAAA-MM-DD/` | Os 4 `.tsv.gz` **exatamente como vieram** da fonte + `_manifest.json` (sha256, tamanho, ETag, Last-Modified) | Imutável. Download em streaming para `.part` e `rename` atômico. Se a partição do dia já existe e o checksum confere, **pula o download**. Retenção das últimas N partições. |
-| **🥈 Silver** | Postgres, schema `silver` | `movies`, `movie_genres`, `movie_directors`, `people`, **`ratings_history`** | Só filmes; tipagem, `\N`→NULL, valores impossíveis→NULL, deduplicação. Upsert/substituição por tabela (ver §5). |
+| **🥈 Silver** | Postgres, schema `silver` | `movies`, `movie_genres`, `movie_directors`, `people`, **`ratings_history`** | Só filmes; tipagem, `\N`→NULL, valores impossíveis→NULL, deduplicação. Upsert/substituição por tabela (ver seção 6). |
 | **🥇 Gold** | Postgres, schema `gold` | `top_movies_by_genre`, `genre_decade_stats`, `trending_movies`, `director_ranking` (+ views `gold.v_*` sempre no último snapshot) | Cada modelo é um arquivo SQL; `DELETE` da partição `snapshot_date` + `INSERT` numa transação. |
 | **meta** | Postgres, schema `meta` | `bronze_files`, `quality_checks`, `pipeline_runs`, `task_events` | Auditoria e observabilidade do próprio pipeline. |
 
@@ -83,7 +83,24 @@ preparar_schema → definir_snapshot   (dia novo no IMDb? senão: execução pul
 | `trending_movies` | Quais filmes **mais ganharam votos desde o snapshot anterior**? Só é possível porque a Silver guarda o histórico diário — o IMDb não fornece isso. |
 | `director_ranking` | Quais diretores são mais consistentes (≥ 5 filmes com ≥ 10 mil votos cada)? Inclui o melhor filme de cada um. |
 
-## 3. Ferramentas e por quê
+## 3. Requisitos mínimos do trabalho — onde cada um está
+
+O enunciado pede seis requisitos mínimos. A tabela mostra **onde cada um está no código** e
+**como conferir** com o ambiente rodando.
+
+| Requisito | Como o projeto atende | Onde está | Como conferir |
+|---|---|---|---|
+| **Agendamento ou trigger** | Cron diário `0 21 * * *` com timezone explícito (America/Sao_Paulo) e `catchup=False`. Também aceita disparo manual (▶ Trigger DAG), com parâmetros para reprocessar um dia. | [`dags/imdb_medallion.py`](dags/imdb_medallion.py) (`@dag(schedule=...)`) | UI → DAG `imdb_medallion` → *Details*: `Schedule` = `0 21 * * *` e o horário da próxima execução. |
+| **Resiliência** | Retry com **backoff exponencial** em todas as tasks (3 tentativas, 1 → 2 → 4 min); 5 tentativas no download; `execution_timeout`; **callbacks** `on_retry`, `on_failure`, `on_success` e `sla_miss`; portão de qualidade que **impede dado ruim de chegar à Gold**. | `default_args` em [`dags/imdb_medallion.py`](dags/imdb_medallion.py), [`dags/imdb/callbacks.py`](dags/imdb/callbacks.py), [`dags/imdb/quality.py`](dags/imdb/quality.py) | Passo 8 do roteiro abaixo (simular uma falha) e `SELECT * FROM meta.task_events;` |
+| **Idempotência** | Bronze: partição por dia com checksum (pula se já existe). Silver: `UPSERT` e substituição de partição. Gold: `DELETE + INSERT` por `snapshot_date`. Tudo em **uma transação por task**. Um dia já processado não é processado de novo. | [`dags/imdb/bronze.py`](dags/imdb/bronze.py), [`dags/imdb/silver.py`](dags/imdb/silver.py), [`dags/imdb/sql/gold/`](dags/imdb/sql/gold/) | Passo 7 do roteiro abaixo: reprocessar o mesmo dia e comparar as contagens (ficam idênticas). |
+| **Modularidade** | A DAG só orquestra; cada camada é um módulo Python; cada modelo Gold é um arquivo SQL; transformações são funções puras com testes. Tasks agrupadas em **TaskGroups** (bronze/silver/gold) e geradas com **dynamic task mapping**. | [`dags/imdb/`](dags/imdb/), [`tests/`](tests/) | UI → *Graph*: três grupos e tasks `[4]`. Testes: comando na seção 5.6. |
+| **Persistência** | Bronze: arquivos `.tsv.gz` originais em `data/bronze/`. Silver, Gold e auditoria: Postgres (container `imdb-dw`) com volume Docker. | [`dags/imdb/sql/schema.sql`](dags/imdb/sql/schema.sql), [`docker-compose.yml`](docker-compose.yml) | Passo 6 do roteiro abaixo (consultas SQL) e a pasta `data/bronze/imdb/`. |
+| **Observabilidade** | UI do Airflow (Grid, Graph, Gantt, logs, XComs com estatísticas de cada carga) + schema `meta` no banco: arquivos baixados, resultado dos checks de qualidade, execuções e eventos de falha. | [`dags/imdb/callbacks.py`](dags/imdb/callbacks.py), [`dags/imdb/quality.py`](dags/imdb/quality.py) | UI → *Grid* / *Gantt* / *Logs*; `SELECT * FROM meta.pipeline_runs;` e `meta.quality_checks`. |
+
+Requisitos de entrega também atendidos: **dockerizado** (sobe com `docker compose up -d`, sem
+instalar nada além do Docker) e **documentação no repositório** (este README).
+
+## 4. Ferramentas e por quê
 
 | Ferramenta | Papel | Por que ela |
 |---|---|---|
@@ -96,38 +113,95 @@ preparar_schema → definir_snapshot   (dia novo no IMDb? senão: execução pul
 | **pytest** | Testes | As transformações da Silver são funções puras (`dags/imdb/transforms.py`), testadas sem Airflow e sem banco. |
 
 **Por que Airflow e não Prefect?** O Prefect brilha em fluxos *event-driven* e dinâmicos
-(Automations, `.serve()`), mas aqui não há evento: o IMDb publica uma vez por dia, num horário
-conhecido. Precisávamos de agendamento robusto, controle de concorrência no banco (**pools**) e
+(Automations, `.serve()`), mas aqui não há evento a reagir: o IMDb publica uma vez por dia, e
+basta processar no fim do dia. Precisávamos de agendamento robusto, controle de concorrência no banco (**pools**) e
 visualização de dependências entre camadas (**TaskGroups** no Graph) — pontos fortes do Airflow.
 
-## 4. Como executar (do zero)
+## 5. Como executar (do zero)
 
-**Pré-requisitos:** Docker Desktop com ~4 GB de memória livre e ~3 GB de disco
-(cada snapshot Bronze ocupa ~640 MB; são mantidos 3 por padrão). Portas livres: **8080** e **5434**.
+### 5.1 Pré-requisitos
+
+| Item | Detalhe |
+|---|---|
+| **Docker Desktop** (Windows/macOS) ou Docker Engine + Compose v2 (Linux) | Nada mais precisa ser instalado: Airflow, Postgres e Python rodam em containers. |
+| **Memória** | ~4 GB livres para os containers (Docker Desktop → *Settings → Resources*). |
+| **Disco** | ~3 GB: cada snapshot da Bronze ocupa ~640 MB e são mantidos os 3 mais recentes. |
+| **Internet** | Para baixar as imagens Docker (1ª vez) e os arquivos do IMDb (~640 MB por dia). |
+| **Portas livres** | **8080** (Airflow) e **5434** (Postgres do DW). A porta do DW pode ser trocada no `.env` (seção 5.7). |
+
+### 5.2 Passo a passo
+
+**Passo 1 — Baixar o projeto**
 
 ```bash
-git clone <url-deste-repositorio>
-cd imdb-medallion
+git clone https://github.com/VictorFMag/PUC-Minas-Trabalho-Final-Orquestracao-Workflows.git
+cd PUC-Minas-Trabalho-Final-Orquestracao-Workflows
+```
+
+**Passo 2 — Subir o ambiente**
+
+```bash
 docker compose up -d
 ```
 
-Pronto. Em ~1 minuto:
+Na primeira vez o Docker baixa as imagens (alguns minutos). São criados 5 containers:
 
-- **Airflow:** http://localhost:8080 — usuário `admin`, senha `admin`.
-- A DAG `imdb_medallion` já sobe **ativa** e a primeira execução começa sozinha
-  (o Airflow executa o intervalo agendado mais recente). Ela leva **~3–15 min**
-  (download de ~640 MB + carga). Depois, roda **todo dia às 21h** e processa o dia novo publicado
-  pelo IMDb — basta deixar o Docker ligado nesse horário.
-- Para disparar manualmente: botão ▶ **Trigger DAG**. Se o IMDb ainda não publicou um dia novo, a
-  execução termina em segundos com as tasks em *skipped* (cor-de-rosa) — é o comportamento esperado.
+| Container | Função |
+|---|---|
+| `imdb-airflow-meta` | Postgres com os metadados do Airflow (estado das DAGs e execuções) |
+| `imdb-dw` | Postgres do Data Warehouse: schemas `silver`, `gold` e `meta` |
+| `imdb-airflow-init` | Roda **uma vez e termina**: cria as tabelas do Airflow, o usuário `admin` e o pool `dw_pool` |
+| `imdb-airflow-scheduler` | Agenda e executa as tasks (LocalExecutor) |
+| `imdb-airflow-webserver` | Interface web na porta 8080 |
 
-**Consultar os resultados** (DBeaver, psql, etc.): `localhost:5434`, banco `imdb`, usuário `imdb`, senha `imdb`.
+**Passo 3 — Conferir se subiu**
+
+```bash
+docker compose ps -a
+```
+
+Esperado (depois de ~1 minuto): `imdb-airflow-init` com status **Exited (0)** — é o normal, ele só
+inicializa — e os outros quatro **Up (healthy)**.
+
+**Passo 4 — Abrir o Airflow**
+
+Acesse **http://localhost:8080** — usuário **`admin`**, senha **`admin`**.
+
+A DAG **`imdb_medallion`** aparece **ativa** e a **primeira execução começa sozinha** (o Airflow
+executa o horário agendado mais recente). Se preferir disparar você mesmo, clique em
+▶ **Trigger DAG**.
+
+**Passo 5 — Acompanhar a execução**
+
+Clique no nome da DAG. A primeira execução leva **~3 a 15 minutos** (depende da internet: baixa
+~640 MB e carrega ~1,5 milhão de linhas no Postgres).
+
+| Aba | O que mostra |
+|---|---|
+| **Grid** | Uma coluna por execução, um quadrado por task: verde = sucesso, verde-claro = rodando, cinza = na fila, vermelho = falhou, rosa = pulada |
+| **Graph** | O fluxo Bronze → Silver → qualidade → Gold; `[4]` indica tasks geradas dinamicamente |
+| **Gantt** | Uma barra por task no tempo; barras sobrepostas = tasks que rodaram **em paralelo** |
+| **Logs** (clicando numa task) | O que a task fez; em `publicar_resumo` há um resumo do snapshot com o top 5 de Drama |
+| **XCom** (clicando numa task) | Estatísticas de cada carga: linhas lidas, filmes novos, alterados... |
+
+Ao final, todas as tasks ficam verdes. Depois disso, o pipeline roda sozinho **todo dia às 21h**
+(horário de Brasília), enquanto o Docker estiver ligado.
+
+**Passo 6 — Consultar os resultados**
+
+Pelo terminal, sem instalar nada:
 
 ```bash
 docker exec -it imdb-dw psql -U imdb -d imdb
 ```
+
+Ou por um cliente gráfico (DBeaver, pgAdmin...): host `localhost`, porta `5434`, banco `imdb`,
+usuário `imdb`, senha `imdb`.
+
+> A porta 5434 é do **Postgres**, não um site: ela não abre no navegador.
+
 ```sql
--- Top 10 de Ficção Científica
+-- Top 10 de Ficção Científica (nota ponderada)
 SELECT rank, title, start_year, average_rating, num_votes, weighted_rating
 FROM gold.v_top_movies_by_genre WHERE genre = 'Sci-Fi' AND rank <= 10;
 
@@ -135,8 +209,9 @@ FROM gold.v_top_movies_by_genre WHERE genre = 'Sci-Fi' AND rank <= 10;
 SELECT snapshot_date, count(*) AS filmes, sum(num_votes) AS votos
 FROM silver.ratings_history GROUP BY 1 ORDER BY 1;
 
--- Filmes em alta (precisa de 2 snapshots em dias diferentes)
-SELECT rank, title, votes_delta, votes_growth_pct FROM gold.v_trending_movies LIMIT 10;
+-- Filmes em alta (precisa de 2 dias capturados)
+SELECT rank, title, votes_delta, votes_growth_pct, previous_snapshot
+FROM gold.v_trending_movies LIMIT 10;
 
 -- Diretores mais consistentes
 SELECT rank, director, n_movies, avg_rating, best_title FROM gold.v_director_ranking LIMIT 10;
@@ -148,18 +223,104 @@ FROM gold.v_genre_decade_stats WHERE genre = 'Drama' ORDER BY decade;
 -- Saúde do pipeline
 SELECT * FROM meta.pipeline_runs ORDER BY start_date DESC;
 SELECT * FROM meta.quality_checks ORDER BY snapshot_date DESC, check_name;
+SELECT * FROM meta.bronze_files ORDER BY snapshot_date DESC;
 ```
 
-**Rodar os testes:**
+Para sair do `psql`: `\q`.
+
+**Passo 7 — Demonstrar a idempotência**
+
+1. Anote as contagens:
+   ```bash
+   docker exec imdb-dw psql -U imdb -d imdb -c "SELECT (SELECT count(*) FROM silver.movies) filmes, (SELECT count(*) FROM silver.ratings_history) notas, (SELECT count(*) FROM gold.top_movies_by_genre) gold_top"
+   ```
+2. No Airflow: ▶ **Trigger DAG w/ config** e informe:
+   ```json
+   {"forcar_reprocessamento": true}
+   ```
+   Isso reprocessa o dia atual inteiro, mesmo já tendo sido feito. Os downloads são pulados
+   (a Bronze do dia já existe e o checksum confere — veja o log de `bronze.ingerir`).
+3. Rode o comando do item 1 de novo: **as contagens são idênticas**. Nada foi duplicado.
+
+Sem esse parâmetro, um Trigger num dia já processado é **pulado** em segundos (tasks rosa):
+o pipeline percebe que o IMDb ainda não publicou um dia novo.
+
+**Passo 8 — Demonstrar a resiliência (opcional)**
+
+Derrube o banco do DW enquanto uma execução roda e veja o retry agir:
+
+```bash
+docker stop imdb-dw     # durante uma execução (ex.: com a task silver.filmes rodando)
+# aguarde a task falhar e ficar amarela (up_for_retry) no Grid
+docker start imdb-dw
+```
+
+A task volta sozinha na próxima tentativa (backoff de 1 → 2 → 4 min) e a execução termina verde.
+Como cada carga roda numa transação, a tentativa que falhou não deixou nada pela metade. As
+tentativas aparecem no log da task (uma aba por tentativa). O banco do Airflow é outro container,
+por isso o orquestrador continua funcionando enquanto o DW está fora do ar.
+
+### 5.3 Reprocessar um dia que já está na Bronze
+
+▶ **Trigger DAG w/ config**:
+
+```json
+{"snapshot_date": "2026-12-08"}
+```
+
+Refaz Silver e Gold daquele dia a partir dos arquivos guardados (útil depois de mudar uma regra da
+Gold). Se a Bronze daquele dia não existir mais, a execução falha com uma mensagem clara: o IMDb
+só publica o dia atual, então o pipeline não pode buscar o passado.
+
+### 5.4 Uso diário
+
+- O pipeline roda **todo dia às 21h**. Basta o **computador ligado** e o **Docker Desktop aberto**
+  (os containers voltam sozinhos quando o Docker abre). Não é preciso deixar navegador ou terminal abertos.
+- Se o computador estiver desligado às 21h, a execução roda **assim que o Docker voltar**.
+- Dica: no Docker Desktop, ative *Settings → General → Start Docker Desktop when you sign in*.
+
+### 5.5 Desligar e limpar
+
+| Comando | Efeito |
+|---|---|
+| `docker compose stop` | Para os containers; tudo é mantido |
+| `docker compose down` | Remove os containers; **mantém** os bancos (volumes) e a Bronze |
+| `docker compose down -v` | ⚠️ **Apaga os bancos**: histórico do Airflow, Silver, Gold e os dias acumulados. A Bronze em `./data` continua |
+
+### 5.6 Rodar os testes
+
 ```bash
 docker compose run --rm --no-deps airflow-scheduler bash -c "pip install -q pytest && python -m pytest -q /opt/airflow/tests"
 ```
 
-**Desligar:** `docker compose down` (mantém os dados) ou `docker compose down -v` (apaga os bancos; a Bronze fica em `./data`).
+Esperado: `6 passed`.
 
-**Configuração opcional:** copie `.env.example` para `.env` para trocar porta, senhas ou retenção da Bronze.
+### 5.7 Configuração opcional
 
-## 5. Decisões técnicas
+Copie `.env.example` para `.env` e ajuste:
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `DW_PORT` | `5434` | Porta do Postgres do DW no seu computador |
+| `DW_USER` / `DW_PASSWORD` / `DW_DB` | `imdb` | Credenciais do DW |
+| `IMDB_BRONZE_RETENTION` | `3` | Quantos dias de arquivos brutos manter |
+| `IMDB_DAG_PAUSED` | `false` | `true` faz a DAG subir pausada (para disparar só manualmente) |
+
+Depois: `docker compose up -d`.
+
+### 5.8 Problemas comuns
+
+| Sintoma | Causa e solução |
+|---|---|
+| `port is already allocated` ao subir | Outra aplicação usa a porta 8080 ou 5434. Pare a outra aplicação ou troque `DW_PORT` no `.env`. |
+| `imdb-airflow-init` com `Exited (1)` | Veja o motivo com `docker compose logs airflow-init`. Normalmente é o banco que ainda não subiu: rode `docker compose up -d` de novo. |
+| A DAG não aparece na UI | Espere ~30 s e recarregue. Se persistir: `docker exec imdb-airflow-scheduler airflow dags list-import-errors`. |
+| Execução com todas as tasks **rosa** (skipped) | Não é erro: o dia publicado pelo IMDb já foi processado. Para forçar, use o Passo 7. |
+| Task vermelha em `bronze.ingerir` | Falha de rede ao baixar do IMDb mesmo após 5 tentativas. Verifique a internet e clique em *Clear* na task. |
+| Containers reiniciando / lentidão | Pouca memória. Aumente a memória do Docker Desktop (*Settings → Resources*) para pelo menos 4 GB. |
+| Linux: erro de permissão em `logs/` ou `data/` | `sudo chown -R 50000:0 logs data` e suba de novo. |
+
+## 6. Decisões técnicas
 
 ### Idempotência — reexecutar nunca duplica
 
@@ -174,8 +335,7 @@ Cada camada tem a estratégia que faz sentido para o seu tipo de dado:
 | Gold | **DELETE + INSERT por `snapshot_date`**, numa transação | Mesmo contrato para todos os modelos. Graças ao MVCC do Postgres, quem consulta durante a carga continua vendo a versão anterior completa. |
 
 Toda carga Silver/Gold roda **numa única transação**: se a task cair no meio, é feito rollback e
-o retry recomeça de um estado consistente. (Experimente: dispare a DAG duas vezes no mesmo dia e
-compare os `count(*)` — são idênticos.)
+o retry recomeça de um estado consistente. (Veja o Passo 7 da seção 5: reprocessar o mesmo dia mantém as contagens idênticas.)
 
 ### Resiliência
 
@@ -204,7 +364,7 @@ Por isso a task `definir_snapshot` faz um `HEAD` (sem baixar nada) e usa o heade
 | Situação | O que acontece |
 |---|---|
 | IMDb publicou um dia que ainda não foi processado | Processa esse dia (Bronze → Silver → Gold) |
-| Esse dia já foi processado (`meta.pipeline_runs`) | `AirflowSkipException`: a execução inteira é pulada em segundos e registrada como `sem_dado_novo` |
+| Esse dia já foi processado (a Gold daquele dia já existe) | `AirflowSkipException`: a execução inteira é pulada em segundos e registrada como `sem_dado_novo` |
 | O IMDb publica no meio da execução | O download confere o `Last-Modified` de novo; se mudou de dia, falha em vez de misturar dias |
 | `{"snapshot_date": "AAAA-MM-DD"}` no Trigger | Reprocessa aquele dia a partir da Bronze guardada (recusa se a Bronze não existe) |
 | `{"forcar_reprocessamento": true}` no Trigger | Refaz o dia atual mesmo já processado (demonstra a idempotência) |
@@ -269,7 +429,7 @@ nome em `config.GOLD_MODELS` — o *dynamic task mapping* cria a task sozinho.
 - Bronze em disco local; em produção iria para um object storage (S3/MinIO) com o mesmo layout `dt=`.
 - Próximos passos: Metabase/Superset sobre as views `gold.v_*`, alertas no Slack nos callbacks, e CeleryExecutor caso o número de fontes cresça.
 
-## 6. Fonte e licença dos dados
+## 7. Fonte e licença dos dados
 
 Dados: **IMDb Non-Commercial Datasets** — https://developer.imdb.com/non-commercial-datasets/ .
 Uso pessoal e não comercial (este é um projeto acadêmico). *Information courtesy of IMDb (https://www.imdb.com). Used with permission.*
