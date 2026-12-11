@@ -50,8 +50,10 @@ def _already_processed(snapshot_date: str) -> bool:
         return cur.fetchone() is not None
 
 
-def _bronze_missing(snapshot_date: str) -> list[str]:
-    return [d for d in config.DATASETS if not bronze.bronze_file(d, snapshot_date).exists()]
+def _reference_missing(snapshot_date: str) -> bool:
+    # Apenas o arquivo de notas define o dia; os demais cadastros ausentes na partição
+    # são obtidos na versão mais recente pela task de ingestão.
+    return not bronze.bronze_file(config.SNAPSHOT_REFERENCE_DATASET, snapshot_date).exists()
 
 
 @dag(
@@ -95,9 +97,9 @@ def imdb_medallion():
 
         if conf.get("snapshot_date"):
             sd = pendulum.parse(conf["snapshot_date"]).to_date_string()
-            if _bronze_missing(sd):
+            if _reference_missing(sd):
                 raise AirflowFailException(
-                    f"Snapshot {sd} não está na Bronze e o IMDb só publica o dia atual."
+                    f"As notas de {sd} não estão na Bronze e o IMDb só publica o dia atual."
                 )
             print(f"Reprocessando o snapshot {sd} a partir da Bronze.")
             return sd
