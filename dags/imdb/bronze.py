@@ -19,7 +19,8 @@ import pendulum
 import requests
 from airflow.exceptions import AirflowFailException
 
-from imdb.config import BRONZE_DIR, BRONZE_RETENTION, DATASETS, IMDB_BASE_URL, TIMEZONE
+from imdb.config import (BRONZE_DIR, BRONZE_RETENTION, DATASETS, IMDB_BASE_URL,
+                         SNAPSHOT_REFERENCE_DATASET, TIMEZONE)
 
 log = logging.getLogger(__name__)
 
@@ -100,13 +101,17 @@ def ingest(dataset: str, snapshot_date: str) -> dict:
         tmp.unlink(missing_ok=True)
         raise IOError(f"Download incompleto de {dataset}: {size} de {expected} bytes")
 
-    # O IMDb pode publicar um dia novo no meio da execução: nunca gravar o arquivo
-    # de um dia na partição de outro.
-    if last_modified and published_date(last_modified) != snapshot_date:
+    # O IMDb não publica os 4 arquivos ao mesmo tempo (pode haver horas de diferença).
+    # A data do snapshot é definida apenas pelo arquivo de referência (title.ratings):
+    # só ele precisa ser exatamente do dia processado. Os demais são cadastros que mudam
+    # pouco; usa-se a versão mais recente, e a data de cada um fica no manifesto.
+    if (dataset == SNAPSHOT_REFERENCE_DATASET and last_modified
+            and published_date(last_modified) != snapshot_date):
         tmp.unlink(missing_ok=True)
         raise AirflowFailException(
             f"{dataset}: a fonte agora é de {published_date(last_modified)}, mas esta execução "
-            f"processa {snapshot_date} (o IMDb publicou no meio da execução). Rode de novo."
+            f"processa {snapshot_date} (o IMDb publicou no meio da execução). A próxima "
+            "execução processará a nova data."
         )
 
     os.replace(tmp, target)  # atômico: nunca existe arquivo "pela metade" com o nome final

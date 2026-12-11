@@ -293,20 +293,22 @@ reprocessamento de uma mesma data mantém as contagens de todas as tabelas inalt
 
 ### 6.4 Agendamento e definição da data de referência
 
-O IMDb realiza uma publicação diária, porém em horário variável. Caso a data de referência
+O IMDb publica os arquivos em horários variáveis, não necessariamente todos os dias e não de forma simultânea entre os quatro arquivos. Caso a data de referência
 correspondesse à data de execução do pipeline, uma execução anterior à publicação gravaria os
 dados do dia anterior com a data corrente, gerando uma data de referência inválida e anulando o
 cálculo dos filmes em ascensão.
 
 Por esse motivo, a task `definir_snapshot` realiza uma requisição `HEAD`, sem efetuar download, e
 utiliza o cabeçalho `Last-Modified` da fonte: a data de referência corresponde à data em que o
-IMDb publicou os arquivos, no fuso horário de São Paulo.
+IMDb publicou o arquivo de notas (`title.ratings`), no fuso horário de São Paulo. Datas sem nova
+publicação não geram data de referência.
 
 | Situação | Comportamento |
 |---|---|
 | O IMDb publicou uma data ainda não processada | A data é processada (Bronze, Silver e Gold) |
 | A data já foi processada (a camada Gold correspondente existe) | `AirflowSkipException`: a execução é integralmente ignorada em poucos segundos e registrada como `sem_dado_novo` |
-| O IMDb realiza uma publicação durante a execução | O download verifica novamente o `Last-Modified`; havendo alteração de data, a task falha, evitando a mistura de datas |
+| O IMDb publica um novo arquivo de notas durante a execução | O download de `title.ratings` verifica novamente o `Last-Modified`; havendo alteração de data, a task falha, evitando a gravação de notas de uma data na partição de outra |
+| Os demais arquivos possuem datas de publicação distintas | Comportamento esperado: o IMDb não publica os quatro arquivos simultaneamente, podendo haver horas de diferença entre eles. Por se tratar de cadastros de baixa variação, utiliza-se a versão mais recente de cada um, e a data de publicação correspondente é registrada no manifesto e em `meta.bronze_files` |
 | Parâmetro `{"snapshot_date": "AAAA-MM-DD"}` no disparo manual | A data informada é reprocessada a partir da camada Bronze armazenada; a execução é recusada caso a partição não exista |
 | Parâmetro `{"forcar_reprocessamento": true}` no disparo manual | A data de referência atual é reprocessada, ainda que já processada, o que permite demonstrar a idempotência |
 
