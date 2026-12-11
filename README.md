@@ -396,8 +396,8 @@ interrompeu a ingestão com `AirflowFailException`, sem novas tentativas, uma ve
 download retornaria o mesmo arquivo. As tasks subsequentes foram marcadas como
 `upstream_failed` (laranja), e nenhum dado foi gravado nas camadas Silver e Gold.
 
-A falha decorreu de uma premissa incorreta quanto à forma de publicação dos dados: o IMDb não
-atualiza os quatro arquivos simultaneamente, podendo haver horas de diferença entre eles. A
+A execução revelou uma característica da fonte não documentada pelo IMDb: os quatro arquivos
+não são atualizados simultaneamente, podendo haver horas de diferença entre eles. A
 validação foi então restrita ao arquivo de notas, que define a data de referência e alimenta o
 cálculo dos filmes em ascensão. Os demais arquivos, por constituírem cadastros de baixa
 variação, passaram a ser obtidos na versão mais recente, com a respectiva data de publicação
