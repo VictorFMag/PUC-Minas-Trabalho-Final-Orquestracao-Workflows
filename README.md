@@ -382,7 +382,33 @@ a execução agendada ignorada por ausência de nova publicação (rosa), a exec
 razão das datas de publicação distintas entre os arquivos (vermelho), posteriormente corrigida,
 e o reprocessamento bem-sucedido.
 
-### 7.2 Distribuição do tempo de execução
+### 7.2 Falha registrada e recuperação
+
+![Aba Graph da execução com falha](docs/img/falha-bronze.png)
+
+Aba Graph da execução agendada de 10/12/2026, encerrada com falha na task `bronze.ingerir`. A
+task `definir_snapshot` identificou a data de publicação do arquivo de notas (`title.ratings`)
+como 09/12/2026 e definiu essa data como referência. Durante a ingestão, cada download foi
+validado quanto à data de publicação, de modo a impedir a gravação de arquivos de uma data na
+partição de outra. Os arquivos `title.ratings`, `title.crew` e `name.basics` correspondiam a
+09/12/2026, enquanto `title.basics` já havia sido atualizado para 10/12/2026. A validação
+interrompeu a ingestão com `AirflowFailException`, sem novas tentativas, uma vez que um novo
+download retornaria o mesmo arquivo. As tasks subsequentes foram marcadas como
+`upstream_failed` (laranja), e nenhum dado foi gravado nas camadas Silver e Gold.
+
+A falha decorreu de uma premissa incorreta quanto à forma de publicação dos dados: o IMDb não
+atualiza os quatro arquivos simultaneamente, podendo haver horas de diferença entre eles. A
+validação foi então restrita ao arquivo de notas, que define a data de referência e alimenta o
+cálculo dos filmes em ascensão. Os demais arquivos, por constituírem cadastros de baixa
+variação, passaram a ser obtidos na versão mais recente, com a respectiva data de publicação
+registrada no manifesto (seção 6.4). Em seguida, a data de 09/12/2026 foi reprocessada a partir
+dos arquivos preservados na camada Bronze, com sucesso.
+
+O episódio evidencia o comportamento esperado do pipeline diante de dados inconsistentes: a
+execução foi interrompida antes da gravação, nenhum dado incorreto alcançou o Data Warehouse e
+a data afetada foi recuperada posteriormente, sem novo download dos arquivos já armazenados.
+
+### 7.3 Distribuição do tempo de execução
 
 ![Aba Gantt da execução](docs/img/gantt.png)
 
@@ -393,7 +419,7 @@ após a conclusão de `diretores`. As tasks mais longas são `diretores` e `pess
 os arquivos de maior volume (`title.crew` e `name.basics`). Os modelos da camada Gold são
 executados em paralelo, limitados pelo pool `dw_pool`.
 
-### 7.3 Resumo publicado ao final da execução
+### 7.4 Resumo publicado ao final da execução
 
 ![Log da task publicar_resumo](docs/img/resumo-publicar.png)
 
@@ -401,7 +427,7 @@ Log da task `publicar_resumo` referente à data de 09/12/2026. O resumo apresent
 linhas de cada tabela Gold, os cinco filmes de Drama mais bem classificados pela nota ponderada e
 os cinco filmes com maior ganho de votos desde a data de referência anterior.
 
-### 7.4 Filmes em ascensão
+### 7.5 Filmes em ascensão
 
 ![Consulta à view gold.v_trending_movies](docs/img/em-alta-2026-12-09.png)
 
