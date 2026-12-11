@@ -365,7 +365,55 @@ callbacks. A inclusão de um novo modelo na camada Gold requer a criação do ar
 - Log e XCom da task `publicar_resumo`: resumo em Markdown da data de referência, composto pela quantidade de linhas por tabela Gold, pelos cinco filmes mais bem classificados e pelos filmes em ascensão.
 - Schema `meta`: `bronze_files` (arquivos obtidos, checksum e ETag), `quality_checks` (resultado de cada verificação por data), `pipeline_runs` (duração e estado das execuções) e `task_events` (novas tentativas, falhas e violações de SLA).
 
-## 7. Fonte e licença dos dados
+## 7. Resultados
+
+As imagens a seguir foram obtidas na execução local do pipeline, com as datas de referência de
+08/12/2026 e 09/12/2026 já processadas.
+
+### 7.1 Grafo da execução
+
+![Aba Graph da execução](docs/img/graph.png)
+
+Aba Graph da execução de reprocessamento da data de 09/12/2026. Todas as tasks foram concluídas
+com sucesso. O grafo evidencia os três TaskGroups (bronze, silver e gold), as tasks geradas por
+*dynamic task mapping* (identificadas por `[4]`) e o portão de qualidade entre as camadas Silver
+e Gold. À esquerda, a grade apresenta o histórico de execuções: a execução manual inicial (verde),
+a execução agendada ignorada por ausência de nova publicação (rosa), a execução que falhou em
+razão das datas de publicação distintas entre os arquivos (vermelho), posteriormente corrigida,
+e o reprocessamento bem-sucedido.
+
+### 7.2 Distribuição do tempo de execução
+
+![Aba Gantt da execução](docs/img/gantt.png)
+
+Aba Gantt da execução inicial, com duração total de aproximadamente 2 minutos e 40 segundos. A
+ingestão da camada Bronze ocorre em paralelo. Na camada Silver, a task `filmes` é executada
+primeiro; em seguida, `notas` e `diretores` são executadas simultaneamente, e `pessoas` inicia
+após a conclusão de `diretores`. As tasks mais longas são `diretores` e `pessoas`, que processam
+os arquivos de maior volume (`title.crew` e `name.basics`). Os modelos da camada Gold são
+executados em paralelo, limitados pelo pool `dw_pool`.
+
+### 7.3 Resumo publicado ao final da execução
+
+![Log da task publicar_resumo](docs/img/resumo-publicar.png)
+
+Log da task `publicar_resumo` referente à data de 09/12/2026. O resumo apresenta a quantidade de
+linhas de cada tabela Gold, os cinco filmes de Drama mais bem classificados pela nota ponderada e
+os cinco filmes com maior ganho de votos desde a data de referência anterior.
+
+### 7.4 Filmes em ascensão
+
+![Consulta à view gold.v_trending_movies](docs/img/em-alta-2026-12-09.png)
+
+Consulta à view `gold.v_trending_movies`, que apresenta os 20 filmes com maior ganho de votos
+entre 08/12/2026 e 09/12/2026. A coluna `votes_delta` indica o número absoluto de votos ganhos, e
+`votes_growth_pct`, o crescimento percentual. Lançamentos recentes, como *Clayface* e *The Man
+with the Bag*, lideram em números absolutos, enquanto filmes com base menor de votos, como *The
+Gallerist* e *Violent Night 2*, apresentam os maiores crescimentos percentuais. Esse resultado
+somente é possível em razão do histórico diário mantido pela camada Silver, uma vez que o IMDb
+disponibiliza apenas a publicação mais recente.
+
+## 8. Fonte e licença dos dados
 
 Dados: IMDb Non-Commercial Datasets, disponíveis em https://developer.imdb.com/non-commercial-datasets/.
 Uso pessoal e não comercial, em contexto acadêmico. *Information courtesy of IMDb (https://www.imdb.com). Used with permission.*
