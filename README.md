@@ -374,13 +374,14 @@ processadas as datas de referência de 08/12/2026, 09/12/2026 e 10/12/2026.
 
 ![Aba Graph da execução](docs/img/graph.png)
 
-Aba Graph da execução de reprocessamento da data de 09/12/2026. Todas as tasks foram concluídas
-com sucesso. O grafo evidencia os três TaskGroups (bronze, silver e gold), as tasks geradas por
+Aba Graph da execução agendada de 11/12/2026, às 21h, que processou a data de referência de
+10/12/2026. Todas as tasks foram concluídas com sucesso. O grafo evidencia os três TaskGroups (bronze, silver e gold), as tasks geradas por
 *dynamic task mapping* (identificadas por `[4]`) e o portão de qualidade entre as camadas Silver
 e Gold. À esquerda, a grade apresenta o histórico de execuções: a execução manual inicial (verde),
 a execução agendada ignorada por ausência de nova publicação (rosa), a execução que falhou em
 razão das datas de publicação distintas entre os arquivos (vermelho), posteriormente corrigida,
-e o reprocessamento bem-sucedido.
+o reprocessamento bem-sucedido da data de 09/12/2026 e a execução agendada de 11/12/2026,
+já com a correção aplicada.
 
 ### 7.2 Falha registrada e recuperação
 
@@ -412,7 +413,8 @@ a data afetada foi recuperada posteriormente, sem novo download dos arquivos já
 
 ![Aba Gantt da execução](docs/img/gantt.png)
 
-Aba Gantt da execução inicial, com duração total de aproximadamente 2 minutos e 40 segundos. A
+Aba Gantt da execução agendada de 11/12/2026, com duração total de aproximadamente 2 minutos e
+40 segundos. A
 ingestão da camada Bronze ocorre em paralelo. Na camada Silver, a task `filmes` é executada
 primeiro; em seguida, `notas` e `diretores` são executadas simultaneamente, e `pessoas` inicia
 após a conclusão de `diretores`. As tasks mais longas são `diretores` e `pessoas`, que processam
@@ -423,19 +425,20 @@ executados em paralelo, limitados pelo pool `dw_pool`.
 
 ![Log da task publicar_resumo](docs/img/resumo-publicar.png)
 
-Log da task `publicar_resumo` referente à data de 09/12/2026. O resumo apresenta a quantidade de
+Log da task `publicar_resumo` referente à data de 10/12/2026. O resumo apresenta a quantidade de
 linhas de cada tabela Gold, os cinco filmes de Drama mais bem classificados pela nota ponderada e
 os cinco filmes com maior ganho de votos desde a data de referência anterior.
 
 ### 7.5 Filmes em ascensão
 
-![Consulta à view gold.v_trending_movies](docs/img/em-alta-2026-12-09.png)
+![Consulta à view gold.v_trending_movies](docs/img/em-alta-2026-12-10.png)
 
 Consulta à view `gold.v_trending_movies`, que apresenta os 20 filmes com maior ganho de votos
-entre 08/12/2026 e 09/12/2026. A coluna `votes_delta` indica o número absoluto de votos ganhos, e
-`votes_growth_pct`, o crescimento percentual. Lançamentos recentes, como *Clayface* e *The Man
-with the Bag*, lideram em números absolutos, enquanto filmes com base menor de votos, como *The
-Gallerist* e *Violent Night 2*, apresentam os maiores crescimentos percentuais. Esse resultado
+entre 09/12/2026 e 10/12/2026. A coluna `votes_delta` indica o número absoluto de votos ganhos, e
+`votes_growth_pct`, o crescimento percentual. Lançamentos recentes, como *The Odyssey* e
+*Clayface*, mantêm-se entre os primeiros em números absolutos, enquanto filmes com base menor de
+votos, como *Boat* e *Oru Kanniyum Moonu Kalavaanikalum*, apresentam os maiores crescimentos
+percentuais. Esse resultado
 somente é possível em razão do histórico diário mantido pela camada Silver, uma vez que o IMDb
 disponibiliza apenas a publicação mais recente.
 
