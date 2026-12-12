@@ -372,7 +372,7 @@ processadas as datas de referência de 08/12/2026, 09/12/2026 e 10/12/2026.
 
 ### 7.1 Grafo da execução
 
-![Aba Graph da execução](docs/img/graph.png)
+![Aba Graph da execução](docs/img/graph-2026-12-10.png)
 
 Aba Graph da execução agendada de 11/12/2026, às 21h, que processou a data de referência de
 10/12/2026. Todas as tasks foram concluídas com sucesso. O grafo evidencia os três TaskGroups (bronze, silver e gold), as tasks geradas por
@@ -411,7 +411,7 @@ a data afetada foi recuperada posteriormente, sem novo download dos arquivos já
 
 ### 7.3 Distribuição do tempo de execução
 
-![Aba Gantt da execução](docs/img/gantt.png)
+![Aba Gantt da execução](docs/img/gantt-2026-12-10.png)
 
 Aba Gantt da execução agendada de 11/12/2026, com duração total de aproximadamente 2 minutos e
 40 segundos. A
@@ -423,7 +423,7 @@ executados em paralelo, limitados pelo pool `dw_pool`.
 
 ### 7.4 Resumo publicado ao final da execução
 
-![Log da task publicar_resumo](docs/img/resumo-publicar.png)
+![Log da task publicar_resumo](docs/img/resumo-publicar-2026-12-10.png)
 
 Log da task `publicar_resumo` referente à data de 10/12/2026. O resumo apresenta a quantidade de
 linhas de cada tabela Gold, os cinco filmes de Drama mais bem classificados pela nota ponderada e
