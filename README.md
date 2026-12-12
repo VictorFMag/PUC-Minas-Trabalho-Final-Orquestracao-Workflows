@@ -462,7 +462,7 @@ Comparação entre os dez filmes em ascensão de cada data de referência (`gold
 | 9 | Resident Evil | +1.052 (0,55%) | Spider-Man: Brand New Day | +717 (0,17%) |
 | 10 | Obsession | +974 (0,22%) | Wildwood | +607 (1,57%) |
 
-Oito dos dez filmes da data de 09/12 permanecem entre os dez primeiros em 10/12, o que indica
+Sete dos dez filmes da data de 09/12 permanecem entre os dez primeiros em 10/12, o que indica
 interesse contínuo por lançamentos recentes, como *Clayface*, *You Can See Everything* e *The
 Odyssey*. Em 10/12, entretanto, surgem dois títulos com base reduzida de votos e crescimento
 percentual elevado: *Boat* (84,51%) e *Oru Kanniyum Moonu Kalavaanikalum* (79,60%),
