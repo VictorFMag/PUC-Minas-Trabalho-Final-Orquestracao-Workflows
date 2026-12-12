@@ -367,8 +367,8 @@ callbacks. A inclusão de um novo modelo na camada Gold requer a criação do ar
 
 ## 7. Resultados
 
-As imagens a seguir foram obtidas na execução local do pipeline, com as datas de referência de
-08/12/2026 e 09/12/2026 já processadas.
+As imagens e tabelas a seguir foram obtidas na execução local do pipeline. Até o momento, foram
+processadas as datas de referência de 08/12/2026, 09/12/2026 e 10/12/2026.
 
 ### 7.1 Grafo da execução
 
@@ -438,6 +438,39 @@ with the Bag*, lideram em números absolutos, enquanto filmes com base menor de 
 Gallerist* e *Violent Night 2*, apresentam os maiores crescimentos percentuais. Esse resultado
 somente é possível em razão do histórico diário mantido pela camada Silver, uma vez que o IMDb
 disponibiliza apenas a publicação mais recente.
+
+### 7.6 Evolução entre as datas de referência
+
+| Data de referência | Filmes com nota | Total de votos | Variação em relação à data anterior |
+|---|---|---|---|
+| 08/12/2026 | 353.242 | 1.313.367.629 | — |
+| 09/12/2026 | 353.402 | 1.313.604.031 | +160 filmes e +236.402 votos |
+| 10/12/2026 | 353.437 | 1.313.746.885 | +35 filmes e +142.854 votos |
+
+Comparação entre os dez filmes em ascensão de cada data de referência (`gold.trending_movies`):
+
+| Posição | 09/12/2026 (em relação a 08/12) | Votos ganhos | 10/12/2026 (em relação a 09/12) | Votos ganhos |
+|---|---|---|---|---|
+| 1 | Clayface | +2.474 (3,60%) | Boat | +1.419 (84,51%) |
+| 2 | You Can See Everything | +2.207 (2,75%) | The Odyssey | +1.228 (0,20%) |
+| 3 | The Man with the Bag | +1.683 (12,87%) | Clayface | +1.165 (1,63%) |
+| 4 | The Hunger Games: Sunrise on the Reaping | +1.623 (2,68%) | You Can See Everything | +1.146 (1,39%) |
+| 5 | Spider-Man: Brand New Day | +1.604 (0,39%) | Oru Kanniyum Moonu Kalavaanikalum | +1.007 (79,60%) |
+| 6 | The Odyssey | +1.414 (0,23%) | How to Rob a Bank | +856 (12,34%) |
+| 7 | Wildwood | +1.268 (3,40%) | The Man with the Bag | +770 (5,22%) |
+| 8 | Project Hail Mary | +1.147 (0,19%) | The Hunger Games: Sunrise on the Reaping | +745 (1,20%) |
+| 9 | Resident Evil | +1.052 (0,55%) | Spider-Man: Brand New Day | +717 (0,17%) |
+| 10 | Obsession | +974 (0,22%) | Wildwood | +607 (1,57%) |
+
+Oito dos dez filmes da data de 09/12 permanecem entre os dez primeiros em 10/12, o que indica
+interesse contínuo por lançamentos recentes, como *Clayface*, *You Can See Everything* e *The
+Odyssey*. Em 10/12, entretanto, surgem dois títulos com base reduzida de votos e crescimento
+percentual elevado: *Boat* (84,51%) e *Oru Kanniyum Moonu Kalavaanikalum* (79,60%),
+característicos de filmes recém-lançados ou recém-cadastrados que recebem grande volume de
+avaliações em curto período. O ganho total de votos foi inferior na segunda comparação
+(142.854, ante 236.402), o que é compatível com o intervalo de publicação do IMDb, uma vez que
+as datas de referência refletem o momento de publicação de cada arquivo, e não intervalos
+regulares de 24 horas.
 
 ## 8. Fonte e licença dos dados
 
