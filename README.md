@@ -7,7 +7,7 @@ por década, filmes em ascensão e classificação de diretores.
 
 > Trabalho final da disciplina Orquestração de Workflows, do curso de Pós-graduação em Engenharia de Inteligência Artificial e MLOps (IEC PUC Minas).
 
-Pitch em vídeo: (link a ser adicionado)
+Pitch em vídeo: [https://youtu.be/docFJNu1hD4](https://youtu.be/docFJNu1hD4)
 
 ---
 
